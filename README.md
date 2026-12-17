@@ -42,7 +42,11 @@ the password is passed to ssh:
 - otherwise through `sshpass`, if it is installed;
 - otherwise ssh asks you for the password.
 
-The password never appears on the command line. Vault-encrypted passwords are not supported; the
+The password never appears on the command line. It is passed in the environment of ssh and its
+`ProxyCommand`, which only your user and root can read.
+
+If Terraform rebuilds a VM on a reused IP and its host key changed, ssh disables password
+authentication for it; inventories that set `-o UserKnownHostsFile=/dev/null` avoid this. Vault-encrypted passwords are not supported; the
 password fallback is skipped with a warning.
 
 ## Development

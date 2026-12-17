@@ -42,12 +42,14 @@ def test_run_askpass_prints(capsys):
     assert capsys.readouterr().out == "pw\n"
 
 
-def test_run_askpass_refuses(capsys):
+def test_run_askpass_refuses(monkeypatch, capsys):
+    monkeypatch.setattr(askpass, "ask_tty", lambda prompt, echo: None)
     assert run_askpass(["x", "Enter passphrase for key '/k': "], {PASSWORD_ENV: "pw", IDENTITY_ENV: ID}) == 1
     assert capsys.readouterr().out == ""
 
 
-def test_run_askpass_no_prompt(capsys):
+def test_run_askpass_no_prompt(monkeypatch, capsys):
+    monkeypatch.setattr(askpass, "ask_tty", lambda prompt, echo: None)
     assert run_askpass(["x"], {PASSWORD_ENV: "pw", IDENTITY_ENV: ID}) == 1
     assert capsys.readouterr().out == ""
 
@@ -75,6 +77,19 @@ def test_openssh_version_missing_ssh(monkeypatch):
 
 def _cmd(password="pw", user="operation"):
     return SshCommand(argv=["ssh", "10.10.0.161"], address="10.10.0.161", user=user, password=password)
+
+
+@pytest.fixture(autouse=True)
+def no_ssh_g(monkeypatch):
+    """ssh -G fails by default so identity falls back to user@address."""
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        if cmd[:2] == ["ssh", "-G"]:
+            return subprocess.CompletedProcess(cmd, 255, "", "ssh: not here")
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
 
 @pytest.fixture
@@ -114,7 +129,7 @@ def test_launch_sshpass(monkeypatch, exe):
     monkeypatch.setattr(askpass, "openssh_version", lambda: (7, 4))
     monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/sshpass" if n == "sshpass" else None)
     launch = prepare_launch(_cmd(), exe, {})
-    assert launch.argv == ["sshpass", "-e", "ssh", "10.10.0.161"]
+    assert launch.argv == ["sshpass", "-P", ID, "-e", "ssh", "10.10.0.161"]  # Important 3
     assert launch.env["SSHPASS"] == "pw" and "SSH_ASKPASS" not in launch.env
 
 
@@ -132,3 +147,56 @@ def test_launch_default_user(monkeypatch, exe):
     monkeypatch.setattr(getpass, "getuser", lambda: "me")
     launch = prepare_launch(_cmd(user=None), exe, {})
     assert launch.env[IDENTITY_ENV] == "me@10.10.0.161"
+
+
+# Final review Important 1: prompts the helper doesn't answer go to the terminal
+@pytest.mark.parametrize(
+    "prompt,echo",
+    [
+        ("Are you sure you want to continue connecting (yes/no/[fingerprint])? ", True),
+        ("Enter passphrase for key '/k': ", False),
+        ("ubuntu@10.17.164.200's password: ", False),
+    ],
+)
+def test_run_askpass_unanswered_goes_to_tty(monkeypatch, capsys, prompt, echo):
+    asked = []
+    monkeypatch.setattr(askpass, "ask_tty", lambda p, e: asked.append((p, e)) or "typed")
+    assert run_askpass(["x", prompt], {PASSWORD_ENV: "pw", IDENTITY_ENV: ID}) == 0
+    assert asked == [(prompt, echo)]
+    assert capsys.readouterr().out == "typed\n"
+
+
+def test_run_askpass_confirm_hint_echoes(monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(askpass, "ask_tty", lambda p, e: asked.append(e) or "yes")
+    env = {PASSWORD_ENV: "pw", IDENTITY_ENV: ID, "SSH_ASKPASS_PROMPT": "confirm"}
+    assert run_askpass(["x", "Allow use of key?"], env) == 0
+    assert asked == [True]
+
+
+def test_run_askpass_notification_only(monkeypatch, capsys):
+    shown = []
+    monkeypatch.setattr(askpass, "show_tty", lambda p: shown.append(p))
+    env = {PASSWORD_ENV: "pw", IDENTITY_ENV: ID, "SSH_ASKPASS_PROMPT": "none"}
+    assert run_askpass(["x", "Confirm user presence for key"], env) == 0
+    assert shown == ["Confirm user presence for key"] and capsys.readouterr().out == ""
+
+
+# Final review Important 2: identity comes from ssh -G and matching ignores case
+def test_answer_case_insensitive_host():
+    assert askpass_answer("operation@web01.example's password: ", "operation@WEB01.example", "pw") == "pw"
+
+
+def test_launch_identity_from_ssh_g(monkeypatch, exe):
+    monkeypatch.setattr(askpass, "openssh_version", lambda: (9, 6))
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "user alice\nhostname web.example.com\nport 22\n", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    cmd = SshCommand(argv=["ssh", "-p", "22", "web"], address="web", user=None, password="pw")
+    launch = prepare_launch(cmd, exe, {})
+    assert seen == [["ssh", "-G", "-p", "22", "web"]]
+    assert launch.env[IDENTITY_ENV] == "alice@web.example.com"

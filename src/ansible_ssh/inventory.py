@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from .errors import AnsibleSshError
 
@@ -50,7 +50,8 @@ def parse_inventory(data: dict) -> Inventory:
     return Inventory(groups=groups, hostvars=hostvars)
 
 
-def run_ansible_inventory(path: str) -> dict:
+def run_ansible_inventory(path: str) -> Tuple[dict, str]:
+    """Return (parsed --list JSON, ansible-inventory's stderr)."""
     cmd = ["ansible-inventory", "-i", path, "--list"]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
@@ -61,7 +62,7 @@ def run_ansible_inventory(path: str) -> dict:
         raise AnsibleSshError("ansible-inventory output is not valid JSON:\n" + (result.stderr or "").strip()) from None
     if not isinstance(data, dict):
         raise AnsibleSshError("ansible-inventory output is not valid JSON: expected an object")
-    return data
+    return data, (result.stderr or "").strip()
 
 
 def load_inventory(path: str) -> Inventory:
@@ -69,4 +70,10 @@ def load_inventory(path: str) -> Inventory:
         raise AnsibleSshError(f"inventory file not found: {path}")
     if shutil.which("ansible-inventory") is None:
         raise AnsibleSshError("ansible-inventory not found on PATH (is Ansible installed?)")
-    return parse_inventory(run_ansible_inventory(path))
+    data, stderr = run_ansible_inventory(path)
+    inventory = parse_inventory(data)
+    if not inventory.hostvars and not any(g.hosts for g in inventory.groups.values()):
+        # ansible-inventory exits 0 even when no plugin could parse the file; its warnings say why.
+        detail = f":\n{stderr}" if stderr else ""
+        raise AnsibleSshError(f"inventory '{path}' contains no hosts{detail}")
+    return inventory

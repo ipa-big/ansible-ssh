@@ -83,3 +83,13 @@ def test_load_no_ansible_inventory(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda n: None)
     with pytest.raises(AnsibleSshError, match="ansible-inventory not found on PATH"):
         load_inventory("inv.yml")
+
+
+def test_load_empty_inventory_shows_warnings(monkeypatch, env_ok):  # Final review Important 4
+    empty = {"_meta": {"hostvars": {}}, "all": {"children": ["ungrouped"]}}
+    _fake_run(monkeypatch, 0, json.dumps(empty), "[WARNING]: Unable to parse inv.yml as an inventory source")
+    with pytest.raises(AnsibleSshError) as exc:
+        load_inventory("inv.yml")
+    msg = str(exc.value)
+    assert "inventory 'inv.yml' contains no hosts" in msg
+    assert "Unable to parse inv.yml as an inventory source" in msg
