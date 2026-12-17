@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ansible-ssh"
-version = "0.1.0"
+dynamic = ["version"]
 description = "SSH into a host from an Ansible inventory by host name or group[index]"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -12,6 +12,9 @@ dependencies = []
 
 [project.scripts]
 ansible-ssh = "ansible_ssh.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "ansible_ssh.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
