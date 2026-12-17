@@ -230,3 +230,24 @@ def test_launch_identity_from_ssh_g(monkeypatch):
     launch = prepare_launch(cmd, {}, WD)
     assert seen == [["ssh", "-G", "-p", "22", "web"]]
     assert launch.env[IDENTITY_ENV] == "alice@web.example.com"
+
+
+# deferred minor: a running session must not pick up a newer archive installed mid-session
+def test_launch_copies_zipapp_into_workdir(monkeypatch, tmp_path):
+    monkeypatch.setattr(askpass, "openssh_version", lambda: (9, 6))
+    archive = tmp_path / "ansible-ssh"
+    archive.write_bytes(b"PK-fake-archive")
+    monkeypatch.setattr(askpass, "_package_parent", lambda: str(archive))
+    launch = prepare_launch(_cmd(), {}, WD)
+    copy = os.path.join(WD, "ansible-ssh.pyz")
+    assert launch.files[copy] == (b"PK-fake-archive", 0o600)
+    helper = launch.files[os.path.join(WD, "askpass")][0]
+    assert repr(copy) in helper and repr(str(archive)) not in helper
+
+
+def test_launch_source_tree_not_copied(monkeypatch, tmp_path):
+    monkeypatch.setattr(askpass, "openssh_version", lambda: (9, 6))
+    monkeypatch.setattr(askpass, "_package_parent", lambda: str(tmp_path))
+    launch = prepare_launch(_cmd(), {}, WD)
+    assert set(launch.files) == {os.path.join(WD, "password"), os.path.join(WD, "askpass")}
+    assert repr(str(tmp_path)) in launch.files[os.path.join(WD, "askpass")][0]

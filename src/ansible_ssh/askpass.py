@@ -9,7 +9,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from dataclasses import field
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple, Union
 
 from .sshcmd import SshCommand
 
@@ -27,7 +27,7 @@ class Launch:
     env: Dict[str, str]
     note: Optional[str]
     # path -> (content, mode): files to create before ssh starts and remove after it exits.
-    files: Dict[str, Tuple[str, int]] = field(default_factory=dict)
+    files: Dict[str, Tuple[Union[str, bytes], int]] = field(default_factory=dict)
 
 
 def askpass_answer(prompt: str, identity: str, password: str) -> Optional[str]:
@@ -152,6 +152,11 @@ def ssh_identity(cmd: SshCommand) -> str:
     return f"{user or cmd.user or getpass.getuser()}@{hostname or cmd.address}"
 
 
+def _package_parent() -> str:
+    """The sys.path entry this package was imported from: a directory, or the .pyz archive."""
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 def prepare_launch(cmd: SshCommand, base_env: Mapping[str, str], workdir: Optional[str]) -> Launch:
     """Decide how ssh gets the password. The password itself only goes into a 0600 file in
     `workdir` (a private temp dir), never into argv or the environment."""
@@ -163,7 +168,15 @@ def prepare_launch(cmd: SshCommand, base_env: Mapping[str, str], workdir: Option
     version = openssh_version()
     if version is not None and version >= MIN_ASKPASS_FORCE:
         helper = os.path.join(workdir, "askpass")
-        package_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        package_parent = _package_parent()
+        extra: Dict[str, Tuple[Union[str, bytes], int]] = {}
+        if os.path.isfile(package_parent):
+            # Running from the zipapp: give the helper its own copy, so an update installed
+            # while this session is open can't change the code that answers its prompts.
+            with open(package_parent, "rb") as fh:
+                archive = fh.read()
+            package_parent = os.path.join(workdir, "ansible-ssh.pyz")
+            extra[package_parent] = (archive, 0o600)
         env.update(
             {
                 "SSH_ASKPASS": helper,
@@ -175,6 +188,7 @@ def prepare_launch(cmd: SshCommand, base_env: Mapping[str, str], workdir: Option
         files = {
             password_file: (cmd.password, 0o600),
             helper: (askpass_script(sys.executable, package_parent), 0o700),
+            **extra,
         }
         return Launch(list(cmd.argv), env, None, files)
 

@@ -66,7 +66,7 @@ The user chose **B**.
 
 ### CI (GitHub Actions)
 
-- *(My call)* `ci.yml`: on every push and pull request, run `pytest` on Ubuntu with Python 3.8 and
+- *(My call)* `ci.yml`: on pushes to `main` and on pull requests, run `pytest` on Ubuntu with Python 3.8 and
   3.12 (the oldest supported and a current one), and lint `install.sh` with `shellcheck`.
 - `release.yml`: on a pushed tag `v*`:
   1. Run the tests.
@@ -83,7 +83,9 @@ curl -fsSL .../install.sh | sh -s -- --version v0.2.0
 curl -fsSL .../install.sh | sh -s -- --uninstall
 ```
 
-- POSIX `sh`; needs `curl` or `wget`, `python3` ≥ 3.8 and `sha256sum`.
+- POSIX `sh`; needs `curl` or `wget`, `python3` ≥ 3.8, and `sha256sum` (falls back to
+  `shasum -a 256` or `openssl dgst -sha256`).
+- Replacing an existing symlink (e.g. from `pipx install .`) prints a warning naming it.
 - Install directory: `--prefix DIR` if given, else `/usr/local/bin` when run as root, else
   `~/.local/bin`. It creates the directory if missing and installs as `ansible-ssh` (mode 0755).
 - Downloads from `https://github.com/ipa-big/ansible-ssh/releases/latest/download/…`, or

@@ -107,3 +107,18 @@ def test_files_written_with_mode(monkeypatch, tmp_path):
     files = {str(wd / "password"): ("pw", 0o600), str(wd / "askpass"): ("#!/bin/sh\n", 0o700)}
     assert run_launch(Launch(["ssh", "h"], {}, None, files), str(wd)) == 0
     assert modes == {"password": 0o600, "askpass": 0o700}
+
+
+def test_writes_bytes_files(monkeypatch, tmp_path):
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    seen = {}
+
+    def fake_call(argv, env):
+        seen["bytes"] = (wd / "a.pyz").read_bytes()
+        return 0
+
+    monkeypatch.setattr(subprocess, "call", fake_call)
+    files = {str(wd / "a.pyz"): (b"\x00PK\xff", 0o600)}
+    assert run_launch(Launch(["ssh", "h"], {}, None, files), str(wd)) == 0
+    assert seen["bytes"] == b"\x00PK\xff"

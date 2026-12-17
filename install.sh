@@ -90,7 +90,19 @@ fi
 if ! have python3 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
     err "python3 >= 3.8 is required"
 fi
-have sha256sum || err "sha256sum is required"
+if have sha256sum; then
+    sha256_check() { sha256sum -c "$1"; }
+elif have shasum; then
+    sha256_check() { shasum -a 256 -c "$1"; }
+elif have openssl; then
+    sha256_check() {
+        expected="$(cut -d ' ' -f 1 "$1")"
+        actual="$(openssl dgst -sha256 -r "$ASSET" | cut -d ' ' -f 1)"
+        [ -n "$expected" ] && [ "$expected" = "$actual" ]
+    }
+else
+    err "sha256sum, shasum or openssl is required"
+fi
 if have curl; then
     fetch() { curl -fsSL -o "$2" "$1"; }
 elif have wget; then
@@ -118,10 +130,14 @@ for file in "$ASSET" "$ASSET.sha256"; do
     fi
 done
 
-(cd "$tmp" && sha256sum -c "$ASSET.sha256" >/dev/null 2>&1) || err "checksum mismatch, nothing installed"
+(cd "$tmp" && sha256_check "$ASSET.sha256" >/dev/null 2>&1) || err "checksum mismatch, nothing installed"
 
 mkdir -p "$dir" 2>/dev/null || err "cannot create $dir"
 chmod 0755 "$tmp/$ASSET"
+previous_link=""
+if [ -L "$target" ]; then
+    previous_link="$(readlink "$target" 2>/dev/null || echo '?')"
+fi
 staged="$dir/.$NAME.tmp.$$"
 if ! cp "$tmp/$ASSET" "$staged" 2>/dev/null || ! chmod 0755 "$staged" || ! mv -f "$staged" "$target"; then
     rm -f "$staged" 2>/dev/null || true
@@ -132,6 +148,10 @@ if ! installed="$("$target" --version 2>&1)"; then
     err "installed to $target, but it does not run (is python3 >= 3.8 on PATH, and is $dir not mounted noexec?): $installed"
 fi
 echo "installed $installed to $target"
+
+if [ -n "$previous_link" ]; then
+    warn "replaced symlink $target -> $previous_link (from an earlier 'pipx install'?); run 'pipx uninstall ansible-ssh', then run this installer again"
+fi
 
 case ":$PATH:" in
     *":$dir:"*) ;;

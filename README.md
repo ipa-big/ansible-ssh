@@ -8,7 +8,8 @@ but works with any inventory `ansible-inventory` can read (YAML, INI, plugins).
 
 ## Install
 
-On a Linux host with `python3` (3.8 or newer), `curl` or `wget`, and `sha256sum`:
+On a Linux host with `python3` (3.8 or newer), `curl` or `wget`, and `sha256sum` (or `shasum` or
+`openssl`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh | sh
@@ -29,7 +30,8 @@ curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh
 At run time `ansible-ssh` also needs `ssh` and Ansible (`ansible-inventory` on `PATH`); the
 installer warns if they are missing.
 
-From a source checkout instead: `pipx install .`
+From a source checkout instead: `pipx install .` (use one or the other: the installer replaces a
+pipx-managed `ansible-ssh` link and tells you to run `pipx uninstall ansible-ssh`).
 
 ## Usage
 

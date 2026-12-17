@@ -175,3 +175,60 @@ def test_installed_but_not_runnable(run, tmp_path, home):  # final review: no si
     out = run(path_prefix=str(fake))
     assert out.returncode == 1
     assert f"installed to {_installed(home)}, but it does not run" in out.stderr
+
+
+def _path_without(tmp_path, *missing):
+    """A PATH dir with links to every system tool except `missing`."""
+    d = tmp_path / ("path-without-" + "-".join(missing))
+    d.mkdir()
+    for src_dir in ("/usr/local/bin", "/usr/bin", "/bin"):
+        if not os.path.isdir(src_dir):
+            continue
+        for name in os.listdir(src_dir):
+            link = d / name
+            if name in missing or link.exists() or os.path.islink(str(link)):
+                continue
+            os.symlink(os.path.join(src_dir, name), str(link))
+    return str(d)
+
+
+@pytest.mark.skipif(shutil.which("shasum") is None, reason="needs shasum")
+def test_checksum_with_shasum(run, tmp_path, rel, home):  # deferred minor: no sha256sum (macOS)
+    path = _path_without(tmp_path, "sha256sum")
+    out = run(env={"PATH": path})
+    assert out.returncode == 0, out.stderr
+    with open(str(rel / "latest" / "download" / "ansible-ssh.pyz"), "ab") as fh:
+        fh.write(b"tampered")
+    out = run(env={"PATH": path})
+    assert out.returncode == 1 and "checksum mismatch" in out.stderr
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
+def test_checksum_with_openssl(run, tmp_path, rel):
+    path = _path_without(tmp_path, "sha256sum", "shasum")
+    out = run(env={"PATH": path})
+    assert out.returncode == 0, out.stderr
+    with open(str(rel / "latest" / "download" / "ansible-ssh.pyz"), "ab") as fh:
+        fh.write(b"tampered")
+    out = run(env={"PATH": path})
+    assert out.returncode == 1 and "checksum mismatch" in out.stderr
+
+
+def test_no_checksum_tool(run, tmp_path):
+    out = run(env={"PATH": _path_without(tmp_path, "sha256sum", "shasum", "openssl")})
+    assert out.returncode == 1 and "sha256sum, shasum or openssl is required" in out.stderr
+
+
+def test_replacing_symlink_warns(run, tmp_path, home):  # deferred minor: earlier pipx install
+    pipx_bin = tmp_path / "pipx-venv" / "bin"
+    pipx_bin.mkdir(parents=True)
+    real = pipx_bin / "ansible-ssh"
+    real.write_text("#!/bin/sh\n")
+    target = _installed(home)
+    target.parent.mkdir(parents=True)
+    os.symlink(str(real), str(target))
+    out = run()
+    assert out.returncode == 0, out.stderr
+    assert f"warning: replaced symlink {target} -> {real}" in out.stderr
+    assert "pipx uninstall ansible-ssh" in out.stderr
+    assert not os.path.islink(str(target)) and real.read_text() == "#!/bin/sh\n"

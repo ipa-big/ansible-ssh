@@ -14,7 +14,7 @@ from .askpass import Launch
 def _write_files(launch: Launch) -> None:
     for path, (content, mode) in launch.files.items():
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-        with os.fdopen(fd, "w") as fh:
+        with os.fdopen(fd, "wb" if isinstance(content, bytes) else "w") as fh:
             fh.write(content)
 
 
