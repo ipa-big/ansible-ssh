@@ -8,11 +8,28 @@ but works with any inventory `ansible-inventory` can read (YAML, INI, plugins).
 
 ## Install
 
-Requires Python ≥ 3.8 and Ansible (`ansible-inventory` on `PATH`) on a Linux host.
+On a Linux host with `python3` (3.8 or newer), `curl` or `wget`, and `sha256sum`:
 
 ```sh
-pipx install .
+curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh | sh
 ```
+
+This installs the latest release as a single file, `ansible-ssh`, into `~/.local/bin`
+(`/usr/local/bin` when run as root). The download is checked against the release's checksum
+before anything is replaced. Run the same command again to update.
+
+Options (pass them after `sh -s --`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh | sh -s -- --version v0.1.0
+curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh | sh -s -- --prefix /opt/bin
+curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh | sh -s -- --uninstall
+```
+
+At run time `ansible-ssh` also needs `ssh` and Ansible (`ansible-inventory` on `PATH`); the
+installer warns if they are missing.
+
+From a source checkout instead: `pipx install .`
 
 ## Usage
 
@@ -57,6 +74,23 @@ Inventory values that still contain Jinja templates (`{{ ... }}`) are reported a
 because `ansible-inventory --list` doesn't render them.
 
 Vault-encrypted passwords are not supported; the password fallback is skipped with a warning.
+
+## Releasing
+
+Versions follow `MAJOR.MINOR.PATCH`. The version lives only in `src/ansible_ssh/__init__.py`.
+
+1. Set `__version__` in `src/ansible_ssh/__init__.py`.
+2. Add a `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`; it becomes the release notes.
+3. Commit and push, then tag:
+
+   ```sh
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   ```
+
+The release workflow runs the tests, checks that the tag matches `__version__` and that
+`CHANGELOG.md` has a section for it, builds `ansible-ssh.pyz` with its `.sha256`, smoke-tests
+it, and publishes the GitHub release. `python scripts/release_tools.py check vX.Y.Z` runs the
+same check locally; `python scripts/build_pyz.py` builds into `dist/`.
 
 ## Development
 
