@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-17
+
+- A password session now runs its password helper from a private copy of the program, so
+  updating `ansible-ssh` while a session is open can't affect that session.
+- `install.sh`: verifies downloads with `shasum` or `openssl` when `sha256sum` is missing, and
+  warns when it replaces an `ansible-ssh` link from an earlier `pipx install`.
+
 ## [0.1.0] - 2026-12-17
 
 First release.
