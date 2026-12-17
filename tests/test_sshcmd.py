@@ -4,7 +4,6 @@ from ansible_ssh.errors import AnsibleSshError
 from ansible_ssh.inventory import parse_inventory
 from ansible_ssh.sshcmd import build_ssh, format_command, is_false
 
-PREF = ["-o", "PreferredAuthentications=publickey,keyboard-interactive,password"]
 
 
 def _pair(argv, flag):
@@ -29,7 +28,7 @@ def test_sample_host(sample_list):
 
 def test_no_vars():
     cmd = build_ssh("h1", {})
-    assert cmd.argv == ["ssh", *PREF, "h1"]
+    assert cmd.argv == ["ssh", "h1"]
     assert cmd.user is None and cmd.password is None
 
 
@@ -88,7 +87,8 @@ def test_port_types(port):
 
 @pytest.mark.parametrize(
     "v,expected",
-    [(False, True), ("False", True), ("no", True), ("0", True), ("OFF", True), (True, False), ("yes", False)],
+    [(False, True), ("False", True), ("no", True), ("0", True), ("OFF", True), ("f", True), ("0.0", True),
+     (0, True), (0.0, True), (True, False), ("yes", False), (1, False), ("1", False)],
 )  # Review Focus 4
 def test_host_key_checking(v, expected):
     assert ("StrictHostKeyChecking=no" in build_ssh("h", {"ansible_ssh_host_key_checking": v}).argv) is expected
@@ -120,3 +120,28 @@ def test_vault_password_disabled(capsys):
 
 def test_format_command_quotes():
     assert format_command(["ssh", "-o", "ProxyCommand=ssh -W %h:%p j", "h"]) == "ssh -o 'ProxyCommand=ssh -W %h:%p j' h"
+
+
+def test_auth_order_not_forced():  # deferred minor 4: leave ssh's own order and the user's config alone
+    argv = build_ssh("h", {"ansible_ssh_common_args": "-o PreferredAuthentications=password"}).argv
+    assert [a for a in argv if "PreferredAuthentications" in a] == ["PreferredAuthentications=password"]
+
+
+@pytest.mark.parametrize(
+    "var,value",
+    [
+        ("ansible_host", "{{ hostvars['x'].ip }}"),
+        ("ansible_user", "{{ user }}"),
+        ("ansible_port", "{{ port }}"),
+        ("ansible_ssh_private_key_file", "{{ key }}"),
+        ("ansible_ssh_common_args", "-o ProxyJump={{ jump }}"),
+        ("ansible_password", "{{ vault_pw }}"),
+    ],
+)
+def test_unrendered_template_is_an_error(var, value):  # deferred minor 3
+    with pytest.raises(AnsibleSshError) as exc:
+        build_ssh("h", {var: value})
+    msg = str(exc.value)
+    assert f"{var} for host 'h' contains an unrendered template" in msg
+    if var == "ansible_password":
+        assert "vault_pw" not in msg
