@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh
 
 This installs the latest release as a single file, `ansible-ssh`, into `~/.local/bin`
 (`/usr/local/bin` when run as root). The download is checked against the release's checksum
-before anything is replaced. Run the same command again to update.
+before anything is replaced. To update, run the same command again (see [Updating](#updating)).
 
 Options (pass them after `sh -s --`):
 
@@ -32,6 +32,40 @@ installer warns if they are missing.
 
 From a source checkout instead: `pipx install .` (use one or the other: the installer replaces a
 pipx-managed `ansible-ssh` link and tells you to run `pipx uninstall ansible-ssh`).
+
+## Updating
+
+Check which version you have:
+
+```sh
+ansible-ssh --version
+```
+
+The newest version and what changed are on the
+[releases page](https://github.com/ipa-big/ansible-ssh/releases) and in
+[CHANGELOG.md](CHANGELOG.md).
+
+To update to the latest release, run the install command again:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh | sh
+```
+
+- Use the same options as when you installed. If you installed with `--prefix DIR` or as root,
+  pass the same `--prefix` or run it as root again; otherwise the update lands in a different
+  directory and the old copy stays where it was.
+- The new file is downloaded and its checksum checked before the old one is replaced, so a failed
+  update leaves your current version working.
+- To go to a specific version, including back to an older one, add `--version`:
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/ipa-big/ansible-ssh/main/install.sh | sh -s -- --version v0.1.0
+  ```
+
+- Sessions that are already open keep running while you update.
+
+If you installed from a source checkout with pipx, update with `git pull` and then
+`pipx install --force .`.
 
 ## Usage
 
