@@ -3,15 +3,17 @@
 import getpass
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from dataclasses import field
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from .sshcmd import SshCommand
 
-PASSWORD_ENV = "ANSIBLE_SSH_PASSWORD"
+PASSWORD_FILE_ENV = "ANSIBLE_SSH_PASSWORD_FILE"
 IDENTITY_ENV = "ANSIBLE_SSH_ASKPASS_IDENTITY"
 MIN_ASKPASS_FORCE = (8, 4)
 FALLBACK_NOTE = "note: cannot pass the password automatically (needs OpenSSH >= 8.4 or sshpass); ssh will prompt"
@@ -24,13 +26,15 @@ class Launch:
     argv: List[str]
     env: Dict[str, str]
     note: Optional[str]
+    # path -> (content, mode): files to create before ssh starts and remove after it exits.
+    files: Dict[str, Tuple[str, int]] = field(default_factory=dict)
 
 
 def askpass_answer(prompt: str, identity: str, password: str) -> Optional[str]:
     """Answer only password prompts that name the target, e.g. "user@host's password: " or
     "(user@host) Password: ". The jump host's prompts name a different user@host.
     Case-insensitive, because ssh lower-cases the host name in its prompts."""
-    if not identity or "password" not in prompt.lower():
+    if not identity or not password or "password" not in prompt.lower():
         return None
     ident = re.escape(identity)
     if re.search(rf"(?:^|\s){ident}'s password", prompt, re.IGNORECASE) or re.search(
@@ -78,6 +82,14 @@ def show_tty(message: str) -> None:
         pass
 
 
+def _read_password(path: str) -> str:
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
 def run_askpass(argv: List[str], env: Mapping[str, str]) -> int:
     """SSH_ASKPASS entry point. Answers the target's password prompt; with SSH_ASKPASS_REQUIRE=force
     every other prompt (host keys, passphrases, the jump host, OTP) is passed to the terminal."""
@@ -86,7 +98,7 @@ def run_askpass(argv: List[str], env: Mapping[str, str]) -> int:
     if hint == "none":  # notification only, no answer expected
         show_tty(prompt)
         return 0
-    answer = askpass_answer(prompt, env.get(IDENTITY_ENV, ""), env.get(PASSWORD_ENV, ""))
+    answer = askpass_answer(prompt, env.get(IDENTITY_ENV, ""), _read_password(env.get(PASSWORD_FILE_ENV, "")))
     if answer is None and prompt:
         answer = ask_tty(prompt, _wants_echo(prompt, hint))
     if answer is None:
@@ -94,6 +106,21 @@ def run_askpass(argv: List[str], env: Mapping[str, str]) -> int:
     sys.stdout.write(answer + "\n")
     sys.stdout.flush()
     return 0
+
+
+def main() -> int:
+    """Entry point of the SSH_ASKPASS wrapper script."""
+    return run_askpass(sys.argv, os.environ)
+
+
+def askpass_script(python: str, package_parent: str) -> str:
+    """A /bin/sh SSH_ASKPASS wrapper that runs this helper with the current interpreter.
+    Works whether ansible-ssh runs as a console script or as `python -m ansible_ssh`."""
+    snippet = (
+        f"import sys; sys.path.insert(0, {package_parent!r}); "
+        "from ansible_ssh.askpass import main; sys.exit(main())"
+    )
+    return f'#!/bin/sh\nexec {shlex.quote(python)} -c {shlex.quote(snippet)} "$@"\n'
 
 
 def openssh_version() -> Optional[Tuple[int, int]]:
@@ -125,30 +152,35 @@ def ssh_identity(cmd: SshCommand) -> str:
     return f"{user or cmd.user or getpass.getuser()}@{hostname or cmd.address}"
 
 
-def _is_executable(path: Optional[str]) -> bool:
-    return bool(path) and os.path.isfile(path) and os.access(path, os.X_OK)
-
-
-def prepare_launch(cmd: SshCommand, self_exe: Optional[str], base_env: Mapping[str, str]) -> Launch:
+def prepare_launch(cmd: SshCommand, base_env: Mapping[str, str], workdir: Optional[str]) -> Launch:
+    """Decide how ssh gets the password. The password itself only goes into a 0600 file in
+    `workdir` (a private temp dir), never into argv or the environment."""
     env = dict(base_env)
-    if cmd.password is None:
+    if cmd.password is None or workdir is None:
         return Launch(list(cmd.argv), env, None)
 
+    password_file = os.path.join(workdir, "password")
     version = openssh_version()
-    if version is not None and version >= MIN_ASKPASS_FORCE and _is_executable(self_exe):
+    if version is not None and version >= MIN_ASKPASS_FORCE:
+        helper = os.path.join(workdir, "askpass")
+        package_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         env.update(
             {
-                "SSH_ASKPASS": str(self_exe),
+                "SSH_ASKPASS": helper,
                 "SSH_ASKPASS_REQUIRE": "force",
-                PASSWORD_ENV: cmd.password,
+                PASSWORD_FILE_ENV: password_file,
                 IDENTITY_ENV: ssh_identity(cmd),
             }
         )
-        return Launch(list(cmd.argv), env, None)
+        files = {
+            password_file: (cmd.password, 0o600),
+            helper: (askpass_script(sys.executable, package_parent), 0o700),
+        }
+        return Launch(list(cmd.argv), env, None, files)
 
     if shutil.which("sshpass"):
-        env["SSHPASS"] = cmd.password
         # -P: only answer the target's own prompt, never the jump host's.
-        return Launch(["sshpass", "-P", ssh_identity(cmd), "-e", *cmd.argv], env, None)
+        argv = ["sshpass", "-P", ssh_identity(cmd), "-f", password_file, *cmd.argv]
+        return Launch(argv, env, None, {password_file: (cmd.password, 0o600)})
 
     return Launch(list(cmd.argv), env, FALLBACK_NOTE)

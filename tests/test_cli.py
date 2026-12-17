@@ -5,7 +5,6 @@ import sys
 import pytest
 
 from ansible_ssh import askpass, cli
-from ansible_ssh.askpass import IDENTITY_ENV, PASSWORD_ENV
 from ansible_ssh.cli import main
 from ansible_ssh.inventory import parse_inventory
 
@@ -28,7 +27,6 @@ def harness(monkeypatch, sample_list):
         rec["exec"] = (file, argv, env)
         raise Exec()
 
-    monkeypatch.delenv(IDENTITY_ENV, raising=False)
     monkeypatch.setattr(cli, "load_inventory", fake_load)
     monkeypatch.setattr(os, "execvpe", fake_exec)
     monkeypatch.setattr(askpass, "openssh_version", lambda: None)
@@ -90,24 +88,30 @@ def test_invalid_target_exit_code(harness, capsys):
     assert capsys.readouterr().err.startswith("error: invalid target 'web[-1]'")
 
 
-def test_helper_mode(monkeypatch, capsys):
-    monkeypatch.setenv(IDENTITY_ENV, ID)
-    monkeypatch.setenv(PASSWORD_ENV, "s3cret")
-    monkeypatch.setattr(sys, "argv", ["ansible-ssh", f"{ID}'s password: "])
-    assert main() == 0
-    assert capsys.readouterr().out == "s3cret\n"
-
-
 def test_version(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
     assert exc.value.code == 0 and "0.1.0" in capsys.readouterr().out
 
 
-def test_exec_failure_is_an_error(harness, monkeypatch, capsys):
-    def missing(file, argv, env):
-        raise FileNotFoundError(2, "No such file or directory")
+def test_password_goes_to_temp_dir_not_env(harness, monkeypatch, tmp_path):  # deferred minor 6
+    monkeypatch.setattr(askpass, "openssh_version", lambda: (9, 6))
+    monkeypatch.setattr(cli.tempfile, "mkdtemp", lambda prefix: str(tmp_path / "wd"))
+    (tmp_path / "wd").mkdir()
+    seen = {}
 
-    monkeypatch.setattr(os, "execvpe", missing)
-    assert main(["10.10.0.162"]) == 2
-    assert capsys.readouterr().err.startswith("error: cannot run ssh:")
+    def fake_run_launch(launch, workdir):
+        seen.update(launch=launch, workdir=workdir)
+        return 0
+
+    monkeypatch.setattr(cli, "run_launch", fake_run_launch)
+    assert main(["10.10.0.161"]) == 0
+    assert seen["workdir"] == str(tmp_path / "wd")
+    assert "s3cret" not in seen["launch"].env.values()
+    assert ("s3cret", 0o600) in seen["launch"].files.values()
+
+
+def test_no_temp_dir_without_password(harness, monkeypatch):
+    monkeypatch.setattr(cli.tempfile, "mkdtemp", lambda prefix: pytest.fail("mkdtemp called"))
+    with pytest.raises(Exec):
+        main(["10.10.0.162"])

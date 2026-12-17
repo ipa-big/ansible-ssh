@@ -43,11 +43,18 @@ the password is passed to ssh:
 - otherwise through `sshpass`, if it is installed (only for the target's `user@host` prompt);
 - otherwise ssh asks you for the password.
 
-The password never appears on the command line. It is passed in the environment of ssh and its
-`ProxyCommand`, which only your user and root can read.
+`ansible-ssh` doesn't change ssh's order of login methods, so settings in the inventory or your
+ssh config still apply.
+
+The password never appears on the command line or in any process's environment. It is written to
+a file only you can read, in a private temporary directory that is removed when the ssh session
+ends. While a password is in use, `ansible-ssh` stays running as ssh's parent so it can clean up.
 
 If Terraform rebuilds a VM on a reused IP and its host key changed, ssh disables password
 authentication for it; inventories that set `-o UserKnownHostsFile=/dev/null` avoid this.
+
+Inventory values that still contain Jinja templates (`{{ ... }}`) are reported as an error,
+because `ansible-inventory --list` doesn't render them.
 
 Vault-encrypted passwords are not supported; the password fallback is skipped with a warning.
 

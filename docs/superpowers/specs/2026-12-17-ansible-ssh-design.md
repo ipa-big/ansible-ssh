@@ -110,23 +110,32 @@ variable aliases:
 
 - Extra args are split with `shlex.split`, so the quoted `ProxyCommand` stays one argument.
 - If `ansible_ssh_host_key_checking` (or `ansible_host_key_checking`) is false, the tool adds
-  `-o StrictHostKeyChecking=no`.
+  `-o StrictHostKeyChecking=no`. "False" means what Ansible accepts: `false`, `f`, `no`, `n`,
+  `off`, `0`, `0.0` (any case), boolean false, or numeric 0.
+- `ansible-inventory --list` does not render Jinja. A value that still contains `{{` or `{%` is
+  an error naming the variable (never its value), instead of being used as literal text.
 - If `ansible_connection` is set and isn't `ssh` (or `smart`/`paramiko`), the tool stops with an
   error.
 - Ignored: `ansible_become_*`, `ansible_ssh_retries`, and other variables that don't affect an
   interactive login.
-- The tool replaces itself with `ssh` (`os.execvp`), so the terminal belongs to the session and
-  ssh's exit code is the tool's exit code.
+- Without a password to pass, the tool replaces itself with `ssh` (`os.execvpe`). With one, it
+  runs `ssh` as a child, waits for it, removes the password's temp dir, and exits with ssh's exit
+  code (128+N if ssh died from signal N). Ctrl-C, SIGHUP and SIGTERM are left to ssh; the parent
+  only waits so it can clean up.
 
 ### Key first, then password
 
-- `ssh` is run with `-o PreferredAuthentications=publickey,keyboard-interactive,password`. ssh tries
-  the key (the inventory's key file, or else your normal keys and agent) and only then asks for a
-  password.
-- When the inventory has a password, the tool hands it to ssh through OpenSSH's askpass hook:
-  `SSH_ASKPASS` points at the tool itself in a helper mode, `SSH_ASKPASS_REQUIRE=force` is set
-  (OpenSSH ≥ 8.4), and the password travels in an environment variable that only the helper
-  reads. The password never appears in arguments, so it never appears in `ps`.
+- The tool does not set `PreferredAuthentications`: ssh's default order already tries the key
+  (the inventory's key file, or else your normal keys and agent) before keyboard-interactive and
+  password, and forcing an order would override the inventory's and the user's ssh config.
+- When the inventory has a password, the tool writes it to a 0600 file in a private
+  `mkdtemp` (0700) dir, removed when ssh exits. It never goes into argv or the environment.
+- OpenSSH ≥ 8.4: `SSH_ASKPASS` points at a 0700 `/bin/sh` wrapper in that dir, which runs the
+  helper (`ansible_ssh.askpass.main`) with the same Python interpreter, so it works for console
+  scripts and `python -m ansible_ssh` alike. `SSH_ASKPASS_REQUIRE=force` is set. The environment
+  carries only the password file's path and the target's `user@host` (from `ssh -G`). The helper
+  answers the target's password prompt and asks every other prompt on `/dev/tty`.
+- Otherwise `sshpass -P <user@host> -f <password file>`, if installed.
 - Without a password in the inventory, ssh prompts interactively as usual.
 
 ## Left to the builder
@@ -137,11 +146,9 @@ variable aliases:
   and mock the `ansible-inventory` call. Cover: target parsing, child-group flattening, the
   host-vs-group lookup order, error messages, alias precedence, shlex splitting of the
   `ProxyCommand`, and the built ssh argv/env. Run no real ssh in tests.
-- The askpass helper should answer only password prompts. For other prompts (a key passphrase, a
-  host-key confirmation), it should fail so ssh asks on the terminal or aborts rather than receive
-  the password. The `ProxyCommand`'s inner ssh inherits the environment, so the helper must not
-  hand the target's password to the jump host's prompts by accident. One way is to prompt-match
-  on the target's `user@host`.
+- The askpass helper answers only the target's password prompt, matched on its `user@host`
+  (case-insensitive). The `ProxyCommand`'s inner ssh inherits the environment, so the jump
+  host's prompts carry a different `user@host` and go to the terminal instead.
 - On OpenSSH older than 8.4, use `sshpass` if it is on `PATH`, otherwise fall back to an
   interactive prompt with a one-line note.
 - If the password is vault-encrypted (`__ansible_vault` in the JSON), skip the password fallback

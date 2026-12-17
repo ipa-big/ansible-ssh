@@ -3,12 +3,14 @@
 import argparse
 import os
 import sys
+import tempfile
 from typing import List, Optional
 
 from . import __version__
-from .askpass import IDENTITY_ENV, prepare_launch, run_askpass
+from .askpass import prepare_launch
 from .errors import AnsibleSshError
 from .inventory import load_inventory
+from .launcher import run_launch
 from .sshcmd import build_ssh, format_command
 from .target import parse_target, resolve
 
@@ -32,10 +34,6 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    if IDENTITY_ENV in os.environ:
-        # Invoked by ssh as SSH_ASKPASS: argv[1] is the prompt.
-        return run_askpass(sys.argv, os.environ)
-
     args = _parser().parse_args(argv)
     try:
         inventory = load_inventory(args.inventory)
@@ -57,12 +55,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("# password fallback: <redacted>")
         return 0
 
-    launch = prepare_launch(cmd, os.path.abspath(sys.argv[0]), os.environ)
+    # Private (0700) dir for the password file and askpass wrapper; removed when ssh exits.
+    workdir = tempfile.mkdtemp(prefix="ansible-ssh-") if cmd.password else None
+    launch = prepare_launch(cmd, os.environ, workdir)
     if launch.note:
         print(launch.note, file=sys.stderr)
-    try:
-        os.execvpe(launch.argv[0], launch.argv, launch.env)
-    except OSError as exc:
-        print(f"error: cannot run {launch.argv[0]}: {exc.strerror or exc}", file=sys.stderr)
-        return 2
-    return 0  # not reached
+    return run_launch(launch, workdir)
