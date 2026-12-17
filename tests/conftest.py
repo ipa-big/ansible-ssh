@@ -7,6 +7,10 @@ import pytest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "scripts"))
 
+from release_tools import read_version  # noqa: E402
+
+VERSION = read_version()
+
 PROXY = (
     '-o UserKnownHostsFile=/dev/null -o ProxyCommand="ssh -i '
     "/project/terraform-container/runner/.terraform/modules/gec-gitlab-runner-1.gitlab-runner-vm.docker-host/"

@@ -87,8 +87,9 @@ if [ "$uninstall" -eq 1 ]; then
     exit 0
 fi
 
-have python3 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 ||
+if ! have python3 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
     err "python3 >= 3.8 is required"
+fi
 have sha256sum || err "sha256sum is required"
 if have curl; then
     fetch() { curl -fsSL -o "$2" "$1"; }
@@ -109,7 +110,7 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
 for file in "$ASSET" "$ASSET.sha256"; do
-    if ! fetch "$url/$file" "$tmp/$file" 2>/dev/null; then
+    if ! fetch "$url/$file" "$tmp/$file"; then
         if [ -n "$version" ]; then
             err "download failed: $url/$file (does release $version exist?)"
         fi
@@ -127,7 +128,10 @@ if ! cp "$tmp/$ASSET" "$staged" 2>/dev/null || ! chmod 0755 "$staged" || ! mv -f
     err "cannot install to $target"
 fi
 
-echo "installed $("$target" --version) to $target"
+if ! installed="$("$target" --version 2>&1)"; then
+    err "installed to $target, but it does not run (is python3 >= 3.8 on PATH, and is $dir not mounted noexec?): $installed"
+fi
+echo "installed $installed to $target"
 
 case ":$PATH:" in
     *":$dir:"*) ;;

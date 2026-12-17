@@ -27,9 +27,11 @@ def build(out_dir: str = os.path.join(REPO, "dist"), src_dir: str = os.path.join
             os.path.join(staging, "ansible_ssh"),
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
-        zipapp.create_archive(
-            staging, pyz_path, interpreter="/usr/bin/env python3", main="ansible_ssh.cli:main", compressed=True
-        )
+        # Our own __main__.py: zipapp's generated one (main="pkg:func") ignores the return value,
+        # so every exit code would become 0.
+        with open(os.path.join(staging, "__main__.py"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("import sys\n\nfrom ansible_ssh.cli import main\n\nsys.exit(main())\n")
+        zipapp.create_archive(staging, pyz_path, interpreter="/usr/bin/env python3", compressed=True)
     with open(pyz_path, "rb") as fh:
         digest = hashlib.sha256(fh.read()).hexdigest()
     with open(sha_path, "w", encoding="utf-8", newline="\n") as fh:

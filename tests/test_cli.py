@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from ansible_ssh import askpass, cli
+from ansible_ssh import __version__
 from ansible_ssh.cli import main
 from ansible_ssh.inventory import parse_inventory
 
@@ -91,7 +92,7 @@ def test_invalid_target_exit_code(harness, capsys):
 def test_version(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["--version"])
-    assert exc.value.code == 0 and "0.1.0" in capsys.readouterr().out
+    assert exc.value.code == 0 and f"ansible-ssh {__version__}" in capsys.readouterr().out
 
 
 def test_password_goes_to_temp_dir_not_env(harness, monkeypatch, tmp_path):  # deferred minor 6

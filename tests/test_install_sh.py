@@ -6,7 +6,9 @@ import subprocess
 import pytest
 
 from build_pyz import build
-from conftest import REPO
+from conftest import REPO, VERSION
+
+TAG = f"v{VERSION}"
 
 pytestmark = pytest.mark.skipif(
     os.name != "posix" or shutil.which("sh") is None or shutil.which("curl") is None,
@@ -20,7 +22,7 @@ INSTALL_SH = os.path.join(REPO, "install.sh")
 def rel(tmp_path):
     pyz, sha = build(str(tmp_path / "build"), os.path.join(REPO, "src"))
     root = tmp_path / "rel"
-    for sub in ("latest/download", "download/v0.1.0"):
+    for sub in ("latest/download", f"download/{TAG}"):
         d = root / sub
         d.mkdir(parents=True)
         shutil.copy(pyz, str(d))
@@ -58,7 +60,7 @@ def test_install_latest(run, home):
     assert out.returncode == 0, out.stderr
     target = _installed(home)
     assert stat.S_IMODE(target.stat().st_mode) == 0o755
-    assert f"installed ansible-ssh 0.1.0 to {target}" in out.stdout
+    assert f"installed ansible-ssh {VERSION} to {target}" in out.stdout
 
 
 def test_reinstall_updates(run, home):
@@ -69,12 +71,12 @@ def test_reinstall_updates(run, home):
 
 
 def test_install_tag(run):
-    out = run("--version", "v0.1.0")
+    out = run("--version", TAG)
     assert out.returncode == 0, out.stderr
 
 
 def test_install_tag_without_v(run):  # Review Focus 3
-    out = run("--version", "0.1.0")
+    out = run("--version", VERSION)
     assert out.returncode == 0, out.stderr
 
 
@@ -82,6 +84,7 @@ def test_unknown_tag(run, home):
     out = run("--version", "v9.9.9")
     assert out.returncode == 1
     assert "download failed" in out.stderr and "does release v9.9.9 exist?" in out.stderr
+    assert "curl:" in out.stderr  # final review: show the downloader's reason (proxy, TLS, DNS)
     assert not _installed(home).exists()
 
 
@@ -160,3 +163,15 @@ def test_old_python(run, tmp_path):
     py.chmod(0o755)
     out = run(path_prefix=str(fake))
     assert out.returncode == 1 and "python3 >= 3.8 is required" in out.stderr
+
+
+def test_installed_but_not_runnable(run, tmp_path, home):  # final review: no silent failure
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    py = fake / "python3"
+    # passes the installer's version check (python3 -c ...) but can't run the program
+    py.write_text('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\nexit 1\n')
+    py.chmod(0o755)
+    out = run(path_prefix=str(fake))
+    assert out.returncode == 1
+    assert f"installed to {_installed(home)}, but it does not run" in out.stderr

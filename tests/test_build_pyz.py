@@ -10,7 +10,7 @@ import pytest
 
 from ansible_ssh.askpass import IDENTITY_ENV, PASSWORD_FILE_ENV, askpass_script
 from build_pyz import build
-from conftest import REPO
+from conftest import REPO, VERSION
 
 ID = "operation@10.10.0.161"
 
@@ -50,7 +50,7 @@ def _clean_env(**extra):
 def test_pyz_version(built, tmp_path):
     out = subprocess.run([sys.executable, built[0], "--version"], cwd=str(tmp_path), env=_clean_env(),
                          capture_output=True, text=True)
-    assert out.returncode == 0 and out.stdout == "ansible-ssh 0.1.0\n"
+    assert out.returncode == 0 and out.stdout == f"ansible-ssh {VERSION}\n"
 
 
 def test_pyz_askpass_helper(built, tmp_path):  # Review Focus 4: path with a space
@@ -79,3 +79,9 @@ def test_pyz_package_parent_is_archive(built, tmp_path):
     out = subprocess.run([sys.executable, "-c", code, built[0]], cwd=str(tmp_path), env=_clean_env(),
                          capture_output=True, text=True)
     assert os.path.normcase(out.stdout.strip()) == os.path.normcase(os.path.abspath(built[0]))
+
+
+def test_pyz_exit_code_on_error(built, tmp_path):  # final review Critical 1
+    out = subprocess.run([sys.executable, built[0], "-i", "missing.yml", "web"], cwd=str(tmp_path),
+                         env=_clean_env(), capture_output=True, text=True)
+    assert out.returncode == 2 and "inventory file not found" in out.stderr

@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from conftest import REPO
+from conftest import REPO, VERSION
 from release_tools import changelog_section, check_release, read_version
 
 CL = "# Changelog\n\n## [0.2.0] - 2026-12-20\n\n- New thing\n\n## [0.1.0] - 2026-12-17\n\n- First release\n"
@@ -18,7 +18,7 @@ def test_read_version(tmp_path):
 
 
 def test_read_version_repo():
-    assert read_version(os.path.join(REPO, "src", "ansible_ssh", "__init__.py")) == "0.1.0"
+    assert read_version(os.path.join(REPO, "src", "ansible_ssh", "__init__.py")) == VERSION
 
 
 def test_section_found():
@@ -74,13 +74,13 @@ def _cli(*args):
 
 
 def test_cli_check_exit_codes():
-    assert _cli("check", "v0.1.0").returncode == 0
+    assert _cli("check", f"v{VERSION}").returncode == 0
     bad = _cli("check", "v9.9.9")
     assert bad.returncode == 1 and "does not match" in bad.stderr
 
 
 def test_cli_notes_and_version():
-    notes = _cli("notes", "0.1.0")
+    notes = _cli("notes", VERSION)
     assert notes.returncode == 0 and notes.stdout.strip()
     assert _cli("notes", "9.9.9").returncode == 1
-    assert _cli("version").stdout.strip() == "0.1.0"
+    assert _cli("version").stdout.strip() == VERSION
